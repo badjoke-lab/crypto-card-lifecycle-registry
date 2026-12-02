@@ -9,4 +9,4 @@ Before changing this repository:
 5. Do not infer that a program was affected by an infrastructure incident merely because it used the same provider. Record explicit affected/unaffected/unknown evidence separately.
 6. Do not treat confidence as a safety score or product recommendation.
 7. Preserve uncertainty. Unknown is preferable to an unsupported assertion.
-8. Normal code/docs/data PRs may proceed without production deployment. Production mutation/deployment requires the repository's applicable authorization policy once one exists.
+8. Normal code/docs/data PRs may proceed without production deployment. Production mutation/deployment requires the repository's applicable authorization policy once one exists. That policy is `docs/MERGE_AND_DEPLOY_POLICY.md`.
