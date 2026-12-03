@@ -113,3 +113,16 @@ Do not canonicalize the date from secondary coverage alone if a direct launch an
 `CCLR candidate = YES`  
 `Canonical program now = HOLD`  
 `Reason = card existence and product function are strong, but the durable first-party card-specific source and provider-role chain are not yet complete enough for the repository's current high-confidence canonical standard.`
+
+## Promotion outcome — 2026-12-04
+
+Promoted to canonical data on 2026-12-04. The durable first-party source was captured: MoneyGram's launch release distributed via PR Newswire on 2026-09-10, plus the live product page at https://www.moneygram.com/us/en/moneygram-card. The release confirms the Visa relation and Colombia as the first available market, and names Rain as the provider of the card infrastructure.
+
+Canonical records added:
+- program `ccr_program_000067` (moneygram-card)
+- relation `ccr_relation_000156` — MoneyGram Card -> Visa, `uses_network`, scoped to Colombia
+- relation `ccr_relation_000157` — MoneyGram Card -> Rain, `uses_provider`, scoped to Colombia
+- event `ccr_event_000070` — `launched`, 2026-09-10, Colombia
+- evidence `ccr_evidence_000143` (launch release) and `ccr_evidence_000144` (product page)
+
+Still unresolved and deliberately not recorded: the regulated issuer (no `issued_by` relation is asserted, because the launch release does not name one) and the specific stablecoin funding asset (the release names neither USDC nor MGUSD as the card funding asset).
