@@ -14,16 +14,167 @@ const escapeHtml = (value = '') => String(value)
   .replaceAll('"', '&quot;')
   .replaceAll("'", '&#39;');
 
+const humanize = (value = '') => String(value)
+  .replaceAll('_', ' ')
+  .replace(/\b\w/g, (char) => char.toUpperCase());
+
 const readJson = async (file) => JSON.parse(await fs.readFile(path.join(ROOT, file), 'utf8'));
 const ensureDir = async (dir) => fs.mkdir(dir, { recursive: true });
 
 const programs = await readJson('data/programs.json');
 const providers = await readJson('data/providers.json');
+const events = await readJson('data/events.json');
+const evidence = await readJson('data/evidence.json');
+const relations = await readJson('data/relations.json');
 
-function page({ kind, slug, name, summary, status, officialUrl }) {
-  const canonical = `${SITE_URL}/${kind}/${encodeURIComponent(slug)}/`;
+const entityById = new Map();
+for (const item of programs) entityById.set(item.id, { kind: 'program', ...item });
+for (const item of providers) entityById.set(item.id, { kind: 'provider', ...item });
+
+const eventsByEntity = new Map();
+for (const event of events) {
+  if (!eventsByEntity.has(event.entity_id)) eventsByEntity.set(event.entity_id, []);
+  eventsByEntity.get(event.entity_id).push(event);
+}
+for (const list of eventsByEntity.values()) {
+  list.sort((a, b) => String(a.event_date).localeCompare(String(b.event_date)));
+}
+
+const evidenceByEntity = new Map();
+for (const record of evidence) {
+  for (const subjectId of record.subject_ids ?? []) {
+    if (!evidenceByEntity.has(subjectId)) evidenceByEntity.set(subjectId, []);
+    evidenceByEntity.get(subjectId).push(record);
+  }
+}
+for (const list of evidenceByEntity.values()) {
+  list.sort((a, b) => String(a.published_at ?? a.accessed_at ?? '')
+    .localeCompare(String(b.published_at ?? b.accessed_at ?? '')));
+}
+
+const relationsByEntity = new Map();
+for (const relation of relations) {
+  for (const entityId of [relation.from_id, relation.to_id]) {
+    if (!relationsByEntity.has(entityId)) relationsByEntity.set(entityId, []);
+    relationsByEntity.get(entityId).push(relation);
+  }
+}
+
+const recordUrl = (entity) => `${SITE_URL}/${entity.kind}/${encodeURIComponent(entity.slug)}/`;
+
+function recordLastModified(entity) {
+  const dates = [entity.last_verified_at];
+  for (const event of eventsByEntity.get(entity.id) ?? []) dates.push(event.event_date);
+  for (const record of evidenceByEntity.get(entity.id) ?? []) dates.push(record.accessed_at);
+  const valid = dates.filter((date) => typeof date === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(date));
+  return valid.length ? valid.sort().at(-1) : null;
+}
+
+function factsSection(entity) {
+  const entityEvents = eventsByEntity.get(entity.id) ?? [];
+  const entityEvidence = evidenceByEntity.get(entity.id) ?? [];
+  const rows = [];
+  if (entity.status) rows.push(['Status', humanize(entity.status)]);
+  if (entity.kind === 'provider' && Array.isArray(entity.provider_types) && entity.provider_types.length) {
+    rows.push(['Provider role', entity.provider_types.map(humanize).join(', ')]);
+  }
+  if (entity.confidence) rows.push(['Record confidence', humanize(entity.confidence)]);
+  if (entity.last_verified_at) rows.push(['Last verified', entity.last_verified_at]);
+  rows.push(['Lifecycle events recorded', String(entityEvents.length)]);
+  rows.push(['Evidence records', String(entityEvidence.length)]);
+  const items = rows
+    .map(([label, value]) => `      <li><strong>${escapeHtml(label)}:</strong> ${escapeHtml(value)}</li>`)
+    .join('\n');
+  return `    <section aria-labelledby="record-facts">
+      <h2 id="record-facts">Record facts</h2>
+      <ul>
+${items}
+      </ul>
+    </section>`;
+}
+
+function eventsSection(entity) {
+  const entityEvents = eventsByEntity.get(entity.id) ?? [];
+  if (!entityEvents.length) {
+    return `    <section aria-labelledby="lifecycle-events">
+      <h2 id="lifecycle-events">Lifecycle events</h2>
+      <p>No lifecycle events are recorded for ${escapeHtml(entity.canonical_name)} yet. The status above reflects the latest reviewed evidence for this record.</p>
+    </section>`;
+  }
+  const items = entityEvents.map((event) => {
+    const scope = Array.isArray(event.jurisdiction_scope) && event.jurisdiction_scope.length
+      ? ` Scope: ${event.jurisdiction_scope.join(', ')}.`
+      : '';
+    return `      <li>
+        <p><strong>${escapeHtml(event.event_date)} — ${escapeHtml(event.title)}</strong> (${escapeHtml(humanize(event.event_type))}, impact: ${escapeHtml(event.impact_level)})</p>
+        <p>${escapeHtml(event.description)}${escapeHtml(scope)}</p>
+      </li>`;
+  }).join('\n');
+  return `    <section aria-labelledby="lifecycle-events">
+      <h2 id="lifecycle-events">Lifecycle events (${entityEvents.length})</h2>
+      <ol>
+${items}
+      </ol>
+    </section>`;
+}
+
+function relationsSection(entity) {
+  const entityRelations = relationsByEntity.get(entity.id) ?? [];
+  if (!entityRelations.length) return '';
+  const items = entityRelations.map((relation) => {
+    const outgoing = relation.from_id === entity.id;
+    const other = entityById.get(outgoing ? relation.to_id : relation.from_id);
+    if (!other?.slug || !other?.canonical_name) return '';
+    const period = relation.start_date || relation.end_date
+      ? ` (${relation.start_date ?? 'unknown start'} – ${relation.end_date ?? 'present or unknown'})`
+      : '';
+    const scope = Array.isArray(relation.jurisdiction_scope) && relation.jurisdiction_scope.length
+      ? ` Scope: ${relation.jurisdiction_scope.join(', ')}.`
+      : '';
+    const note = relation.scope_note ? ` ${relation.scope_note}` : '';
+    const direction = outgoing
+      ? `${humanize(relation.relation_type)}: <a href="${recordUrl(other)}">${escapeHtml(other.canonical_name)}</a>`
+      : `<a href="${recordUrl(other)}">${escapeHtml(other.canonical_name)}</a> — ${escapeHtml(humanize(relation.relation_type))} this record`;
+    return `      <li>${direction}${escapeHtml(period)}.${escapeHtml(scope)}${escapeHtml(note)}</li>`;
+  }).filter(Boolean).join('\n');
+  if (!items) return '';
+  return `    <section aria-labelledby="relationships">
+      <h2 id="relationships">Relationships</h2>
+      <ul>
+${items}
+      </ul>
+    </section>`;
+}
+
+function evidenceSection(entity) {
+  const entityEvidence = evidenceByEntity.get(entity.id) ?? [];
+  if (!entityEvidence.length) return '';
+  const items = entityEvidence.map((record) => {
+    const published = record.published_at ? `Published ${record.published_at}. ` : '';
+    return `      <li>
+        <p><a href="${escapeHtml(record.url)}" rel="external nofollow">${escapeHtml(record.title)}</a> — ${escapeHtml(record.publisher)} (${escapeHtml(humanize(record.source_type))}, reliability: ${escapeHtml(record.reliability)})</p>
+        <p>${escapeHtml(published)}Accessed ${escapeHtml(record.accessed_at)}. Claim scope: ${escapeHtml(record.claim_scope)}.</p>
+      </li>`;
+  }).join('\n');
+  return `    <section aria-labelledby="evidence">
+      <h2 id="evidence">Evidence (${entityEvidence.length})</h2>
+      <ul>
+${items}
+      </ul>
+    </section>`;
+}
+
+function page(entity) {
+  const { kind, slug, canonical_name: name, summary, status, official_url: officialUrl } = entity;
+  const canonical = recordUrl(entity);
   const interactive = `${SITE_URL}/#/${kind}/${encodeURIComponent(slug)}`;
-  const description = summary || `${name} record in the Crypto Card Lifecycle Registry.`;
+  const entityEvents = eventsByEntity.get(entity.id) ?? [];
+  const entityEvidence = evidenceByEntity.get(entity.id) ?? [];
+  const baseDescription = summary || `${name} record in the Crypto Card Lifecycle Registry.`;
+  const detailSuffix = status
+    ? ` Status: ${status}. ${entityEvents.length} lifecycle event${entityEvents.length === 1 ? '' : 's'} and ${entityEvidence.length} evidence record${entityEvidence.length === 1 ? '' : 's'} in CCLR.`
+    : '';
+  const description = `${baseDescription}${detailSuffix}`.slice(0, 320);
   const typeLabel = kind === 'program' ? 'Crypto card program' : 'Infrastructure provider';
   const structured = {
     '@context': 'https://schema.org',
@@ -68,8 +219,12 @@ function page({ kind, slug, name, summary, status, officialUrl }) {
   <main class="info-page">
     <p class="eyebrow">${escapeHtml(typeLabel.toUpperCase())}</p>
     <h1>${escapeHtml(name)}</h1>
-    <p>${escapeHtml(description)}</p>
+    <p>${escapeHtml(baseDescription)}</p>
     ${status ? `<p><strong>Status:</strong> ${escapeHtml(status)}</p>` : ''}
+${factsSection(entity)}
+${eventsSection(entity)}
+${relationsSection(entity)}
+${evidenceSection(entity)}
     <p><a href="${interactive}">Open this record in the interactive registry →</a></p>
     ${officialUrl ? `<p><a href="${escapeHtml(officialUrl)}" rel="external nofollow">Official source ↗</a></p>` : ''}
     <p><a href="${RECORDS_URL}">Browse all CCLR records</a></p>
@@ -80,16 +235,26 @@ function page({ kind, slug, name, summary, status, officialUrl }) {
 </html>`;
 }
 
+function directoryItem(entity) {
+  const entityEvents = eventsByEntity.get(entity.id) ?? [];
+  const meta = [
+    entity.status,
+    entityEvents.length ? `${entityEvents.length} event${entityEvents.length === 1 ? '' : 's'}` : null,
+    entity.last_verified_at ? `verified ${entity.last_verified_at}` : null
+  ].filter(Boolean).join(' · ');
+  return `<li><a href="${recordUrl(entity)}">${escapeHtml(entity.canonical_name)}</a>${meta ? ` <small>— ${escapeHtml(meta)}</small>` : ''}</li>`;
+}
+
 function directoryPage() {
   const programLinks = programs
     .filter((item) => item?.slug && item?.canonical_name)
     .sort((a, b) => a.canonical_name.localeCompare(b.canonical_name))
-    .map((item) => `<li><a href="${SITE_URL}/program/${encodeURIComponent(item.slug)}/">${escapeHtml(item.canonical_name)}</a>${item.status ? ` <small>— ${escapeHtml(item.status)}</small>` : ''}</li>`)
+    .map((item) => directoryItem({ kind: 'program', ...item }))
     .join('\n');
   const providerLinks = providers
     .filter((item) => item?.slug && item?.canonical_name)
     .sort((a, b) => a.canonical_name.localeCompare(b.canonical_name))
-    .map((item) => `<li><a href="${SITE_URL}/provider/${encodeURIComponent(item.slug)}/">${escapeHtml(item.canonical_name)}</a>${item.status ? ` <small>— ${escapeHtml(item.status)}</small>` : ''}</li>`)
+    .map((item) => directoryItem({ kind: 'provider', ...item }))
     .join('\n');
   const structured = {
     '@context': 'https://schema.org',
@@ -117,7 +282,8 @@ function directoryPage() {
   <main class="info-page">
     <p class="eyebrow">PUBLIC RECORD DIRECTORY</p>
     <h1>All CCLR records</h1>
-    <p>This static directory provides a crawlable path to every public card-program and infrastructure-provider record. Use the interactive registry for relationship exploration.</p>
+    <p>This static directory provides a crawlable path to every public card-program and infrastructure-provider record. Each record page lists its current status, lifecycle events, relationships, and the evidence behind them. Use the interactive registry for relationship exploration.</p>
+    <p>The registry currently covers ${programs.length} card programs and ${providers.length} infrastructure providers, with ${events.length} recorded lifecycle events and ${evidence.length} evidence records.</p>
     <p><a href="${SITE_URL}/">Open the CCLR overview</a></p>
     <section aria-labelledby="programs-heading">
       <h2 id="programs-heading">Card programs (${programs.length})</h2>
@@ -133,43 +299,29 @@ function directoryPage() {
 </html>`;
 }
 
-const urls = [
-  `${SITE_URL}/`,
-  RECORDS_URL,
-  `${SITE_URL}/methodology.html`,
-  `${SITE_URL}/corrections.html`,
-  `${SITE_URL}/contact.html`,
-  `${SITE_URL}/support.html`
-];
+const sitemapEntries = [];
+let latestRecordDate = null;
 
 for (const item of programs) {
   if (!item?.slug || !item?.canonical_name) continue;
+  const entity = { kind: 'program', ...item };
   const dir = path.join(ROOT, 'program', item.slug);
   await ensureDir(dir);
-  await fs.writeFile(path.join(dir, 'index.html'), page({
-    kind: 'program',
-    slug: item.slug,
-    name: item.canonical_name,
-    summary: item.summary,
-    status: item.status,
-    officialUrl: item.official_url
-  }));
-  urls.push(`${SITE_URL}/program/${encodeURIComponent(item.slug)}/`);
+  await fs.writeFile(path.join(dir, 'index.html'), page(entity));
+  const lastmod = recordLastModified(entity);
+  if (lastmod && (!latestRecordDate || lastmod > latestRecordDate)) latestRecordDate = lastmod;
+  sitemapEntries.push({ url: recordUrl(entity), lastmod });
 }
 
 for (const item of providers) {
   if (!item?.slug || !item?.canonical_name) continue;
+  const entity = { kind: 'provider', ...item };
   const dir = path.join(ROOT, 'provider', item.slug);
   await ensureDir(dir);
-  await fs.writeFile(path.join(dir, 'index.html'), page({
-    kind: 'provider',
-    slug: item.slug,
-    name: item.canonical_name,
-    summary: item.summary,
-    status: item.status,
-    officialUrl: item.official_url
-  }));
-  urls.push(`${SITE_URL}/provider/${encodeURIComponent(item.slug)}/`);
+  await fs.writeFile(path.join(dir, 'index.html'), page(entity));
+  const lastmod = recordLastModified(entity);
+  if (lastmod && (!latestRecordDate || lastmod > latestRecordDate)) latestRecordDate = lastmod;
+  sitemapEntries.push({ url: recordUrl(entity), lastmod });
 }
 
 const recordsDir = path.join(ROOT, 'records');
@@ -180,15 +332,40 @@ const homePath = path.join(ROOT, 'index.html');
 let homeHtml = await fs.readFile(homePath, 'utf8');
 const crawlLinkMarker = 'data-crawl-directory="records"';
 if (!homeHtml.includes(crawlLinkMarker)) {
-  homeHtml = homeHtml.replace(
-    '</main>',
-    `  <aside ${crawlLinkMarker} aria-label="Public record directory"><p><a href="${RECORDS_URL}">Browse all card-program and provider records</a></p></aside>\n  </main>`
-  );
+  const featured = [...entityById.values()]
+    .filter((entity) => entity?.slug && entity?.canonical_name)
+    .sort((a, b) => {
+      const byEvents = (eventsByEntity.get(b.id)?.length ?? 0) - (eventsByEntity.get(a.id)?.length ?? 0);
+      return byEvents !== 0 ? byEvents : a.canonical_name.localeCompare(b.canonical_name);
+    })
+    .slice(0, 12)
+    .map((entity) => `<li><a href="${recordUrl(entity)}">${escapeHtml(entity.canonical_name)}</a>${entity.status ? ` <small>— ${escapeHtml(entity.status)}</small>` : ''}</li>`)
+    .join('\n');
+  const aside = `  <aside ${crawlLinkMarker} aria-label="Public record directory">
+    <h2>Browse the registry records</h2>
+    <p>CCLR tracks ${programs.length} crypto card programs and ${providers.length} infrastructure providers, with ${events.length} lifecycle events and ${evidence.length} evidence records. Every record page lists its status history, relationships, and sources.</p>
+    <p><a href="${RECORDS_URL}">Browse all card-program and provider records</a> · <a href="${SITE_URL}/methodology.html">How records are verified</a></p>
+    <p>Records with the most recorded lifecycle events:</p>
+    <ul>
+${featured}
+    </ul>
+  </aside>
+  </main>`;
+  homeHtml = homeHtml.replace('</main>', aside);
   await fs.writeFile(homePath, homeHtml);
 }
 
-const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${urls.map((url) => `  <url><loc>${escapeHtml(url)}</loc></url>`).join('\n')}\n</urlset>\n`;
+const staticEntries = [
+  { url: `${SITE_URL}/`, lastmod: latestRecordDate },
+  { url: RECORDS_URL, lastmod: latestRecordDate },
+  { url: `${SITE_URL}/methodology.html`, lastmod: null },
+  { url: `${SITE_URL}/corrections.html`, lastmod: null },
+  { url: `${SITE_URL}/contact.html`, lastmod: null },
+  { url: `${SITE_URL}/support.html`, lastmod: null }
+];
+const allEntries = [...staticEntries, ...sitemapEntries];
+const sitemap = `<?xml version="1.0" encoding="UTF-8"?>\n<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n${allEntries.map((entry) => `  <url><loc>${escapeHtml(entry.url)}</loc>${entry.lastmod ? `<lastmod>${entry.lastmod}</lastmod>` : ''}</url>`).join('\n')}\n</urlset>\n`;
 await fs.writeFile(path.join(ROOT, 'sitemap.xml'), sitemap);
 await fs.writeFile(path.join(ROOT, 'robots.txt'), `User-agent: *\nAllow: /\nSitemap: ${SITE_URL}/sitemap.xml\n`);
 
-console.log(`SEO build complete: ${programs.length} program pages, ${providers.length} provider pages, ${urls.length} sitemap URLs, crawlable record directory enabled.`);
+console.log(`SEO build complete: ${programs.length} program pages, ${providers.length} provider pages, ${allEntries.length} sitemap URLs, crawlable record directory enabled.`);
