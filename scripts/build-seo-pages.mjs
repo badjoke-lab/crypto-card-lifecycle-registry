@@ -60,6 +60,16 @@ for (const relation of relations) {
   }
 }
 
+// The four documentation pages had no path in from any generated page: record
+// pages and the directory linked only to each other and the homepage, so
+// methodology had three inbound links site-wide and support had one. Readers
+// who land on a record are exactly the ones who need to know how it was
+// verified and how to challenge it.
+const docNav = (context) => `    <nav aria-label="About this registry">
+      <p>${context}</p>
+      <p><a href="${SITE_URL}/methodology.html">Methodology</a> · <a href="${SITE_URL}/corrections.html">Corrections</a> · <a href="${SITE_URL}/contact.html">Contact</a> · <a href="${SITE_URL}/support.html">Support CCLR</a></p>
+    </nav>`;
+
 const recordUrl = (entity) => `${SITE_URL}/${entity.kind}/${encodeURIComponent(entity.slug)}/`;
 
 function recordLastModified(entity) {
@@ -229,6 +239,7 @@ ${evidenceSection(entity)}
     ${officialUrl ? `<p><a href="${escapeHtml(officialUrl)}" rel="external nofollow">Official source ↗</a></p>` : ''}
     <p><a href="${RECORDS_URL}">Browse all CCLR records</a></p>
     <p><a href="${SITE_URL}/">Back to CCLR</a></p>
+${docNav('How CCLR verifies a record like this one, and what to do if a claim here is wrong or incomplete:')}
   </main>
   <script src="${SITE_URL}/analytics.js" defer></script>
 </body>
@@ -293,6 +304,7 @@ function directoryPage() {
       <h2 id="providers-heading">Infrastructure providers (${providers.length})</h2>
       <ul>${providerLinks}</ul>
     </section>
+${docNav('What belongs in this directory, how lifecycle claims are verified, and how to report a record that is wrong or missing:')}
   </main>
   <script src="${SITE_URL}/analytics.js" defer></script>
 </body>
