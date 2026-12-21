@@ -174,6 +174,83 @@ ${items}
     </section>`;
 }
 
+// Record metadata comes from the record itself. The previous title was only
+// the name plus the site name, so a discontinued card and a live one looked
+// identical in a search result, and the description was the summary with a
+// status clause appended and then hard-sliced at 320 characters. That slice
+// landed mid-word on 35 pages and removed the status clause entirely on 10
+// of them, including Gnosis Pay Card, 1inch Card and Cryptopay, which are
+// exactly the records a reader searches for to find out whether a card still
+// exists. Most summaries also never mention the record's own name, so the
+// name has to be put in front of them rather than assumed.
+function shutdownYear(entity) {
+  const effective = (eventsByEntity.get(entity.id) ?? [])
+    .filter((event) => event.event_type === 'shutdown_effective' && /^\d{4}/.test(String(event.event_date)));
+  // Only a recorded effective shutdown earns a year. A discontinued record
+  // without one (Coinbase Shift, Shift Payments, UAB PAYRNET) keeps its
+  // status and no date, because the registry has not established one.
+  return effective.length ? String(effective.at(-1).event_date).slice(0, 4) : null;
+}
+
+function recordKindLabel(entity) {
+  if (entity.kind === 'program') return 'crypto card program';
+  const types = Array.isArray(entity.provider_types) ? entity.provider_types : [];
+  // A provider with several evidenced roles, or only "other", is not summed
+  // up by picking one of them.
+  if (types.length === 1 && types[0] !== 'other') {
+    return `crypto card ${types[0].replaceAll('_', ' ')}`;
+  }
+  return 'card infrastructure provider';
+}
+
+function recordTitle(entity) {
+  const year = shutdownYear(entity);
+  const status = entity.status && entity.status !== 'unknown'
+    ? `: ${entity.status}${year ? ` in ${year}` : ''}`
+    : '';
+  return `${entity.canonical_name}${status} — ${recordKindLabel(entity)} record | CCLR`;
+}
+
+function recordDescription(entity, summary) {
+  const entityEvents = eventsByEntity.get(entity.id) ?? [];
+  const entityEvidence = evidenceByEntity.get(entity.id) ?? [];
+  const year = shutdownYear(entity);
+  const statusPart = entity.status
+    ? `${entity.status === 'unknown' ? 'status unknown' : entity.status}${year ? ` in ${year}` : ''}`
+    : null;
+  const prefix = `${entity.canonical_name} (${[statusPart, recordKindLabel(entity)].filter(Boolean).join(', ')}): `;
+  const counts = [
+    entityEvents.length
+      ? `${entityEvents.length} lifecycle event${entityEvents.length === 1 ? '' : 's'}`
+      : null,
+    `${entityEvidence.length} evidence record${entityEvidence.length === 1 ? '' : 's'}`,
+  ].filter(Boolean);
+  const suffix = ` Record: ${counts.join(' and ')}.`;
+
+  // The counts are reserved first and the summary takes what is left, trimmed
+  // at a sentence end when one falls late enough and otherwise at a word.
+  const budget = 320 - prefix.length - suffix.length;
+  let text = String(summary).replace(/\s+/g, ' ').trim();
+  if (text.length > budget) {
+    const cut = text.slice(0, budget);
+    const sentenceEnds = [...cut.matchAll(/[.!?](?=\s)/g)];
+    const last = sentenceEnds.at(-1);
+    text = last && last.index + 1 >= budget * 0.8
+      ? cut.slice(0, last.index + 1)
+      : `${cut.slice(0, cut.lastIndexOf(' ')).replace(/[ ,;:]+$/, '')}…`;
+  }
+  return `${prefix}${text}${suffix}`;
+}
+
+const socialMeta = (title, description, url, type = 'website') => `  <meta property="og:type" content="${type}">
+  <meta property="og:site_name" content="${SITE_NAME}">
+  <meta property="og:title" content="${escapeHtml(title)}">
+  <meta property="og:description" content="${escapeHtml(description)}">
+  <meta property="og:url" content="${url}">
+  <meta name="twitter:card" content="summary">
+  <meta name="twitter:title" content="${escapeHtml(title)}">
+  <meta name="twitter:description" content="${escapeHtml(description)}">`;
+
 function page(entity) {
   const { kind, slug, canonical_name: name, summary, status, official_url: officialUrl } = entity;
   const canonical = recordUrl(entity);
@@ -181,15 +258,13 @@ function page(entity) {
   const entityEvents = eventsByEntity.get(entity.id) ?? [];
   const entityEvidence = evidenceByEntity.get(entity.id) ?? [];
   const baseDescription = summary || `${name} record in the Crypto Card Lifecycle Registry.`;
-  const detailSuffix = status
-    ? ` Status: ${status}. ${entityEvents.length} lifecycle event${entityEvents.length === 1 ? '' : 's'} and ${entityEvidence.length} evidence record${entityEvidence.length === 1 ? '' : 's'} in CCLR.`
-    : '';
-  const description = `${baseDescription}${detailSuffix}`.slice(0, 320);
+  const description = recordDescription(entity, baseDescription);
+  const title = recordTitle(entity);
   const typeLabel = kind === 'program' ? 'Crypto card program' : 'Infrastructure provider';
   const structured = {
     '@context': 'https://schema.org',
     '@type': 'WebPage',
-    name: `${name} — ${SITE_NAME}`,
+    name: title,
     description,
     url: canonical,
     isPartOf: {
@@ -197,10 +272,19 @@ function page(entity) {
       name: SITE_NAME,
       url: `${SITE_URL}/`
     },
+    ...(recordLastModified(entity) ? { dateModified: recordLastModified(entity) } : {}),
     about: {
       '@type': 'Thing',
       name,
-      description
+      description: baseDescription
+    },
+    breadcrumb: {
+      '@type': 'BreadcrumbList',
+      itemListElement: [
+        { '@type': 'ListItem', position: 1, name: 'CCLR', item: `${SITE_URL}/` },
+        { '@type': 'ListItem', position: 2, name: 'All records', item: RECORDS_URL },
+        { '@type': 'ListItem', position: 3, name, item: canonical }
+      ]
     }
   };
 
@@ -209,18 +293,11 @@ function page(entity) {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>${escapeHtml(name)} — ${SITE_NAME}</title>
+  <title>${escapeHtml(title)}</title>
   <meta name="description" content="${escapeHtml(description)}">
   <meta name="ga4-measurement-id" content="${GA4_ID}">
   <link rel="canonical" href="${canonical}">
-  <meta property="og:type" content="website">
-  <meta property="og:site_name" content="${SITE_NAME}">
-  <meta property="og:title" content="${escapeHtml(name)} — ${SITE_NAME}">
-  <meta property="og:description" content="${escapeHtml(description)}">
-  <meta property="og:url" content="${canonical}">
-  <meta name="twitter:card" content="summary">
-  <meta name="twitter:title" content="${escapeHtml(name)} — ${SITE_NAME}">
-  <meta name="twitter:description" content="${escapeHtml(description)}">
+${socialMeta(title, description, canonical, 'article')}
   <script type="application/ld+json">${JSON.stringify(structured).replaceAll('<', '\\u003c')}</script>
   <link rel="stylesheet" href="${SITE_URL}/styles.css">
   <link rel="stylesheet" href="${SITE_URL}/info.css">
@@ -267,11 +344,13 @@ function directoryPage() {
     .sort((a, b) => a.canonical_name.localeCompare(b.canonical_name))
     .map((item) => directoryItem({ kind: 'provider', ...item }))
     .join('\n');
+  const directoryTitle = `All crypto card and provider records (${programs.length} programs, ${providers.length} providers) | CCLR`;
+  const directoryDescription = `Every public CCLR record: ${programs.length} crypto card programs and ${providers.length} infrastructure providers, with ${events.length} lifecycle events and ${evidence.length} evidence records. Discontinued and limited cards stay listed alongside active ones, each with its status history, relationships and sources.`;
   const structured = {
     '@context': 'https://schema.org',
     '@type': 'CollectionPage',
-    name: `All records — ${SITE_NAME}`,
-    description: 'Browse all public crypto card program and infrastructure provider records in CCLR.',
+    name: directoryTitle,
+    description: directoryDescription,
     url: RECORDS_URL,
     isPartOf: { '@type': 'WebSite', name: SITE_NAME, url: `${SITE_URL}/` }
   };
@@ -281,10 +360,11 @@ function directoryPage() {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>All records — ${SITE_NAME}</title>
-  <meta name="description" content="Browse all public crypto card program and infrastructure provider records in CCLR.">
+  <title>${escapeHtml(directoryTitle)}</title>
+  <meta name="description" content="${escapeHtml(directoryDescription)}">
   <link rel="canonical" href="${RECORDS_URL}">
   <meta name="robots" content="index,follow">
+${socialMeta(directoryTitle, directoryDescription, RECORDS_URL)}
   <script type="application/ld+json">${JSON.stringify(structured).replaceAll('<', '\\u003c')}</script>
   <link rel="stylesheet" href="${SITE_URL}/styles.css">
   <link rel="stylesheet" href="${SITE_URL}/info.css">
