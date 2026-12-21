@@ -456,7 +456,7 @@ ${featured}
 {
   const discontinued = programs.filter((item) => item.status === 'discontinued').length;
   const limited = programs.filter((item) => item.status === 'limited').length;
-  const homeDescription = `Historical registry of ${programs.length} crypto card programs and the ${providers.length} infrastructure providers beneath them — issuers, processors, program managers and networks —, including ${discontinued} discontinued and ${limited} limited cards. ${events.length} lifecycle events and ${evidence.length} evidence records show what each card depended on and what happened to it.`;
+  const homeDescription = `Historical registry of ${programs.length} crypto card programs and the ${providers.length} infrastructure providers beneath them — issuers, processors, program managers and networks — including ${discontinued} discontinued and ${limited} limited cards. ${events.length} lifecycle events and ${evidence.length} evidence records show what each card depended on and what happened to it.`;
   let html = await fs.readFile(homePath, 'utf8');
   for (const [attribute, key] of [['name', 'description'], ['property', 'og:description'], ['name', 'twitter:description']]) {
     const pattern = new RegExp(`(<meta ${attribute}="${key}" content=")[^"]*(">)`);
