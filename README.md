@@ -14,7 +14,7 @@ Historical registry of crypto card programs and their underlying payment infrast
 
 Card programs launch and vanish quietly — an issuer changes, a banking partner exits, a program stops accepting new users. This registry keeps the record: what the program was, who actually issued and processed it, what changed, and the source for each claim. Programs that no longer exist stay listed with their history rather than dropping out of a current-market list.
 
-As of 2026-12-21 the canonical data holds 69 card programs and 54 infrastructure providers, with 78 lifecycle events, 153 evidence records and 161 relations. These counts describe this reviewed registry, not a census of every crypto card. If they drift from the site, the records page above is the current figure.
+As of 2026-12-21 the canonical data holds 69 card programs and 54 infrastructure providers, with 79 lifecycle events, 155 evidence records and 161 relations. These counts describe this reviewed registry, not a census of every crypto card. If they drift from the site, the records page above is the current figure.
 
 ## Crypto Registry Network
 
